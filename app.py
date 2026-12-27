@@ -30,11 +30,13 @@ from stock_agent import (
     HUMAN_IN_THE_LOOP_DISCLAIMER,
     add_indicator_columns,
     analyze_stock,
+    decision_verdict_label,
     fetch_price_history,
     format_market_cap,
     get_memory_logs,
     normalize_ticker,
     parse_first_price,
+    search_stocks,
 )
 
 HORIZON_OPTIONS = [
@@ -323,6 +325,21 @@ def _build_persona_bar_chart(personas: list[dict]) -> go.Figure:
     return fig
 
 
+def _default_api_key() -> str:
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        return str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+    except Exception:
+        return ""
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_stock_search(query: str) -> list[dict]:
+    return search_stocks(query, max_results=8)
+
+
 # ---------------------------------------------------------------------------
 # Sidebar Controls
 # ---------------------------------------------------------------------------
@@ -331,26 +348,15 @@ with st.sidebar:
     st.markdown("## 📊 StockAI Controls")
     api_key_input = st.text_input(
         "Gemini API Key",
-        value=os.getenv("GEMINI_API_KEY", ""),
+        value=_default_api_key(),
         type="password",
-        help="Uses gemini-2.5-flash with live Google Search grounding.",
-    )
-    ticker_input = st.text_input(
-        "Ticker Symbol",
-        value="AAPL",
-        help="Examples: AAPL, MSFT, NVDA, RELIANCE.NS, TCS.NS, HDFCBANK.BO",
-    )
-    horizon_choice = st.selectbox(
-        "Investment Horizon",
-        options=HORIZON_OPTIONS,
-        index=1,
+        help="Uses gemini-2.5-flash with live Google Search grounding. Set GEMINI_API_KEY in Streamlit Secrets or paste here.",
     )
     lookback_choice = st.selectbox(
         "Chart Lookback",
         options=["3mo", "6mo", "1y", "2y"],
         index=2,
     )
-    run_btn = st.button("🚀 Run AI Research Council", type="primary", use_container_width=True)
 
     st.divider()
     st.markdown("### 📚 Knowledge Base (ChromaDB)")
@@ -384,7 +390,7 @@ with st.sidebar:
 
 
 # ---------------------------------------------------------------------------
-# Main Header & Execution
+# Main Header, Share Search Bar & Execution
 # ---------------------------------------------------------------------------
 
 st.title("StockAI Multi-Persona Research Terminal")
@@ -396,11 +402,58 @@ st.markdown(
 if "latest_result" not in st.session_state:
     st.session_state["latest_result"] = None
 
+search_col, horizon_col, btn_col = st.columns([3.2, 1.5, 1.3], vertical_alignment="bottom")
+with search_col:
+    search_query = st.text_input(
+        "🔍 Search Share Name or Ticker (US & India NSE/BSE)",
+        value="Apple",
+        placeholder="Type e.g. Reliance, Tata Motors, HDFC Bank, Infosys, Apple, Nvidia...",
+    )
+with horizon_col:
+    horizon_choice = st.selectbox(
+        "Investment Horizon",
+        options=HORIZON_OPTIONS,
+        index=1,
+    )
+
+matches: list[dict] = []
+ticker_input = ""
+if search_query.strip():
+    with st.spinner("Searching matching shares..."):
+        matches = _cached_stock_search(search_query.strip())
+
+if matches:
+    match_options = [m["symbol"] for m in matches]
+    ticker_input = st.selectbox(
+        "Select Matching Share",
+        options=match_options,
+        index=0,
+        format_func=lambda sym: next(
+            f"{m['symbol']} — {m['name']} ({m['exchange'] or m['quote_type']})"
+            for m in matches
+            if m["symbol"] == sym
+        ),
+    )
+elif search_query.strip():
+    ticker_input = search_query.strip().upper()
+    st.caption(f"No autocomplete matches found — will try direct ticker `{ticker_input}`.")
+
+with btn_col:
+    run_btn = st.button(
+        "🚀 Should I Invest?",
+        type="primary",
+        use_container_width=True,
+        disabled=not bool(ticker_input.strip()),
+    )
+
 if run_btn:
     if not ticker_input.strip():
-        st.error("Please enter a valid stock ticker (e.g., NVDA or RELIANCE.NS).")
+        st.error("Please search and select a share first (e.g., Reliance, Apple, or TCS.NS).")
     elif not api_key_input.strip():
-        st.error("Please enter your Gemini API Key in the sidebar.")
+        st.error(
+            "Please add your Gemini API Key in Streamlit Secrets (`GEMINI_API_KEY`) "
+            "or paste it in the left sidebar."
+        )
     else:
         status_box = st.status(
             f"Running full council analysis for {normalize_ticker(ticker_input)}...",
@@ -438,8 +491,23 @@ if result:
     tech = metrics["technicals"]
     sym = fund.get("currency_symbol") or ""
     dec_color = DECISION_COLORS.get(rec["decision"], "#94a3b8")
+    verdict_text = decision_verdict_label(rec["decision"])
 
     st.markdown(f"### {fund.get('company_name') or rec['ticker']}  `{rec['ticker']}`")
+    st.markdown(
+        f"""
+        <div style="background:{dec_color}18;border:1px solid {dec_color}66;border-left:6px solid {dec_color};
+                    border-radius:12px;padding:12px 16px;margin-bottom:14px;">
+            <span style="font-size:0.76rem;text-transform:uppercase;letter-spacing:0.06em;color:#cbd5e1;">
+                Research Verdict for {rec['time_horizon']}
+            </span>
+            <div style="font-size:1.2rem;font-weight:800;color:{dec_color};margin-top:2px;">
+                {rec['decision']} — {verdict_text}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     cols = st.columns(5)
     with cols[0]:
