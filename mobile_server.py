@@ -33,6 +33,7 @@ from stock_agent import (
     DEFAULT_MEMORY_DB,
     analyze_stock,
     get_memory_logs,
+    search_stocks,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -87,6 +88,19 @@ def serve_manifest():
 @app.get("/api/health")
 def health_check() -> dict[str, Any]:
     return {"status": "ok", "service": "StockAI Research API"}
+
+
+@app.get("/api/search")
+def api_search(
+    q: str = Query(..., min_length=1, description="Company name or ticker to search."),
+    limit: int = Query(default=8, ge=1, le=20),
+) -> dict[str, Any]:
+    try:
+        results = search_stocks(query=q, max_results=limit)
+        return {"query": q, "count": len(results), "results": results}
+    except Exception as exc:
+        logger.exception("Stock search error for %s", q)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/api/analyze")
