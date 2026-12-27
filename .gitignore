@@ -1,0 +1,26 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Secrets & env
+.env
+.streamlit/secrets.toml
+
+# Local runtime databases
+book_knowledge_db/
+stock_memory.db
+stock_memory.db-*
+
+# Uploaded PDF books (keep folder via README.md)
+books/*.pdf
+
+# Node / Capacitor / Android builds
+node_modules/
+android/
+*.jks
+*.keystore
+*.apk
+*.aab
