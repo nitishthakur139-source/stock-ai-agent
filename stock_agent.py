@@ -20,6 +20,8 @@ import math
 import os
 import re
 import sqlite3
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -111,6 +113,90 @@ def normalize_ticker(ticker: str) -> str:
     if not cleaned:
         raise ValueError("Ticker symbol cannot be empty.")
     return cleaned
+
+
+def search_stocks(query: str, max_results: int = 8) -> list[dict[str, Any]]:
+    """Search US and Indian (NSE/BSE) stocks by company name or ticker via Yahoo Finance."""
+    q = (query or "").strip()
+    if not q:
+        return []
+
+    raw_quotes: list[dict[str, Any]] = []
+    # Primary: yfinance >= 0.2.50 built-in Search
+    if hasattr(yf, "Search"):
+        try:
+            res = yf.Search(q, max_results=max(max_results * 2, 12))
+            raw_quotes = list(getattr(res, "quotes", None) or [])
+        except Exception as exc:
+            logger.warning("yfinance Search failed for '%s': %s", q, exc)
+
+    # Fallback: Yahoo Finance public search JSON endpoint
+    if not raw_quotes:
+        encoded = urllib.parse.quote(q)
+        url = f"https://query2.finance.yahoo.com/v1/finance/search?q={encoded}&quotesCount=15&newsCount=0"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                raw_quotes = list(data.get("quotes") or [])
+        except Exception as exc:
+            logger.warning("Yahoo Finance fallback search failed for '%s': %s", q, exc)
+
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw_quotes:
+        symbol = str(item.get("symbol") or "").strip().upper()
+        if not symbol or symbol in seen:
+            continue
+        qtype = str(item.get("quoteType") or "").upper()
+        if qtype and qtype not in ("EQUITY", "ETF"):
+            continue
+        name = (
+            item.get("longname")
+            or item.get("longName")
+            or item.get("shortname")
+            or item.get("shortName")
+            or symbol
+        )
+        exchange = str(item.get("exchDisp") or item.get("exchange") or "")
+        seen.add(symbol)
+        results.append(
+            {
+                "symbol": symbol,
+                "name": str(name),
+                "exchange": exchange,
+                "quote_type": qtype or "EQUITY",
+                "sector": item.get("sector") or None,
+            }
+        )
+
+    # Prioritize equities on NSE/BSE (.NS/.BO) and major US exchanges, keeping order otherwise
+    def _rank(entry: dict[str, Any]) -> tuple[int, int]:
+        sym = entry["symbol"]
+        is_exact = 0 if sym == q.upper() else 1
+        if sym.endswith(".NS") or sym.endswith(".BO") or ("." not in sym):
+            market_rank = 0
+        else:
+            market_rank = 1
+        return (is_exact, market_rank)
+
+    results.sort(key=_rank)
+    return results[:max_results]
+
+
+def decision_verdict_label(decision: str) -> str:
+    """Return a concise plain-English research verdict label for the UI."""
+    mapping = {
+        "STRONG BUY": "Favorable for Research / Paper-Trade Entry (Strong Buy Setup)",
+        "BUY": "Constructive Risk/Reward — Worth Considering (Buy Setup)",
+        "HOLD": "Wait / Hold — Mixed Signals or Fully Priced",
+        "AVOID": "Cautious — Better to Avoid for Now",
+        "SELL": "Weak Setup — Consider Reducing / Staying Out",
+    }
+    return mapping.get(decision.upper(), decision)
 
 
 def currency_symbol(currency_code: str | None) -> str:
