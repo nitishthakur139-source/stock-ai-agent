@@ -440,8 +440,9 @@
       </div>
 
       <div class="card">
-        <label class="field-label" for="tickerInput">Ticker Symbol (US or India .NS / .BO)</label>
-        <input type="text" id="tickerInput" value="AAPL" placeholder="e.g., NVDA, AAPL, RELIANCE.NS" autocapitalize="characters" />
+        <label class="field-label" for="tickerInput">Search Share Name or Ticker (US &amp; India .NS / .BO)</label>
+        <input type="text" id="tickerInput" value="AAPL" placeholder="Type e.g. Reliance, Tata Motors, Apple, NVDA..." autocomplete="off" />
+        <div id="searchResultsBox" class="hidden" style="background:var(--surface-2);border:1px solid var(--border);border-radius:12px;margin:-6px 0 12px;overflow:hidden;"></div>
         <div class="chip-row">
           <button type="button" class="chip" data-ticker="AAPL">AAPL</button>
           <button type="button" class="chip" data-ticker="NVDA">NVDA</button>
@@ -458,7 +459,7 @@
           <option value="3-5+ years (Long-Term)">3-5+ years (Long-Term)</option>
         </select>
 
-        <button type="button" class="primary-btn" id="runAnalyzeBtn">Run AI Research Council</button>
+        <button type="button" class="primary-btn" id="runAnalyzeBtn">Should I Invest? (Analyze)</button>
       </div>
 
       <div id="analyzeStatus" class="status-box hidden"></div>
@@ -689,7 +690,49 @@
     document.querySelectorAll(".chip[data-ticker]").forEach(chip => {
       chip.addEventListener("click", () => {
         document.getElementById("tickerInput").value = chip.dataset.ticker;
+        document.getElementById("searchResultsBox").classList.add("hidden");
       });
+    });
+
+    // Live share-name autocomplete via /api/search
+    let searchTimer = null;
+    document.getElementById("tickerInput").addEventListener("input", (e) => {
+      const q = e.target.value.trim();
+      const box = document.getElementById("searchResultsBox");
+      clearTimeout(searchTimer);
+      if (q.length < 2) {
+        box.classList.add("hidden");
+        box.innerHTML = "";
+        return;
+      }
+      searchTimer = setTimeout(async () => {
+        try {
+          const res = await fetch(`${getApiBase()}/api/search?q=${encodeURIComponent(q)}&limit=6`);
+          if (!res.ok) return;
+          const data = await res.json();
+          const items = data.results || [];
+          if (!items.length) {
+            box.classList.add("hidden");
+            return;
+          }
+          box.innerHTML = items.map(item => `
+            <div class="list-item" style="padding:10px 12px;cursor:pointer;" data-pick-symbol="${escapeHtml(item.symbol)}">
+              <strong>${escapeHtml(item.symbol)}</strong>
+              <span style="color:var(--muted);font-size:0.78rem;"> · ${escapeHtml(item.exchange || item.quote_type)}</span>
+              <div style="font-size:0.8rem;color:#cbd5e1;">${escapeHtml(item.name)}</div>
+            </div>
+          `).join("");
+          box.classList.remove("hidden");
+          box.querySelectorAll("[data-pick-symbol]").forEach(row => {
+            row.addEventListener("click", () => {
+              document.getElementById("tickerInput").value = row.dataset.pickSymbol;
+              box.classList.add("hidden");
+            });
+          });
+        } catch (_) {
+          box.classList.add("hidden");
+        }
+      }, 300);
     });
 
     // Settings persistence (gemini_api_key & backend_url)
