@@ -445,43 +445,70 @@ def list_indexed_sources(db_dir: str | Path = DEFAULT_DB_DIR) -> list[dict[str, 
     )
 
 
+def _keyword_fallback_rules(query_text: str, n_results: int = 5) -> list[dict[str, Any]]:
+    """Fallback scorer over the 6 core investing frameworks if ChromaDB embeddings fail."""
+    query_terms = {w.lower() for w in query_text.replace("/", " ").replace("-", " ").split() if len(w) > 2}
+    scored: list[tuple[int, dict[str, str]]] = []
+    for item in CORE_FRAMEWORKS:
+        hay = f"{item['source']} {item['author']} {item['framework']} {item['text']}".lower()
+        score = sum(1 for term in query_terms if term in hay)
+        scored.append((score, item))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [
+        {
+            "source": item["source"],
+            "author": item["author"],
+            "framework": item["framework"],
+            "kind": "core_framework",
+            "chunk_index": 0,
+            "distance": None,
+            "content": item["text"],
+        }
+        for _, item in scored[:n_results]
+    ]
+
+
 def query_book_rules(
     query_text: str,
     n_results: int = 5,
     db_dir: str | Path = DEFAULT_DB_DIR,
 ) -> list[dict[str, Any]]:
     """Retrieve the top `n_results` relevant investing rules/excerpts from ChromaDB."""
-    collection = get_collection(db_dir=db_dir, auto_seed=True)
-    total = collection.count()
-    if total == 0:
-        return []
+    try:
+        collection = get_collection(db_dir=db_dir, auto_seed=True)
+        total = collection.count()
+        if total == 0:
+            return _keyword_fallback_rules(query_text, n_results=n_results)
 
-    k = min(n_results, total)
-    results = collection.query(
-        query_texts=[query_text],
-        n_results=k,
-        include=["documents", "metadatas", "distances"],
-    )
-
-    docs = (results.get("documents") or [[]])[0]
-    metas = (results.get("metadatas") or [[]])[0]
-    dists = (results.get("distances") or [[]])[0]
-
-    formatted: list[dict[str, Any]] = []
-    for doc, meta, dist in zip(docs, metas, dists):
-        meta = meta or {}
-        formatted.append(
-            {
-                "source": str(meta.get("source", "Unknown")),
-                "author": str(meta.get("author", "Unknown")),
-                "framework": str(meta.get("framework", "")),
-                "kind": str(meta.get("kind", "core_framework")),
-                "chunk_index": meta.get("chunk_index", 0),
-                "distance": round(float(dist), 4) if dist is not None else None,
-                "content": str(doc),
-            }
+        k = min(n_results, total)
+        results = collection.query(
+            query_texts=[query_text],
+            n_results=k,
+            include=["documents", "metadatas", "distances"],
         )
-    return formatted
+
+        docs = (results.get("documents") or [[]])[0]
+        metas = (results.get("metadatas") or [[]])[0]
+        dists = (results.get("distances") or [[]])[0]
+
+        formatted: list[dict[str, Any]] = []
+        for doc, meta, dist in zip(docs, metas, dists):
+            meta = meta or {}
+            formatted.append(
+                {
+                    "source": str(meta.get("source", "Unknown")),
+                    "author": str(meta.get("author", "Unknown")),
+                    "framework": str(meta.get("framework", "")),
+                    "kind": str(meta.get("kind", "core_framework")),
+                    "chunk_index": meta.get("chunk_index", 0),
+                    "distance": round(float(dist), 4) if dist is not None else None,
+                    "content": str(doc),
+                }
+            )
+        return formatted
+    except Exception as exc:
+        logger.warning("ChromaDB query failed (%s); falling back to core framework matching.", exc)
+        return _keyword_fallback_rules(query_text, n_results=n_results)
 
 
 def main() -> None:
