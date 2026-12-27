@@ -566,8 +566,8 @@ if result:
     st.plotly_chart(chart_fig, use_container_width=True)
 else:
     st.info(
-        "Enter a US or Indian ticker (e.g. `AAPL`, `NVDA`, `RELIANCE.NS`, `TCS.NS`) "
-        "and click **Run AI Research Council** in the sidebar to run deterministic market math, "
+        "Type a company/share name above (e.g. `Reliance`, `Tata Motors`, `Infosys`, `Apple`, `Nvidia`), "
+        "select the matching share, and click **Should I Invest?** to run deterministic market math, "
         "ChromaDB rule retrieval, live Google Search grounding, and the 4-persona council debate."
     )
     if ticker_input.strip():
